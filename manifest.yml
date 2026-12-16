@@ -1,0 +1,38 @@
+modules:
+  jira:globalPage:
+    - key: veritas-capa-dashboard
+      resource: capa-ui
+      resolver:
+        function: capa-resolver
+      title: Veritas CAPA
+      route: veritas-capa
+  jira:issuePanel:
+    - key: veritas-capa-issue-panel
+      resource: capa-ui
+      resolver:
+        function: capa-resolver
+      title: Veritas CAPA & Blast Radius
+      icon: resource:capa-ui;icon.svg
+  function:
+    - key: capa-resolver
+      handler: index.handler
+resources:
+  - key: capa-ui
+    path: static/ui/dist
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/65fc988f-8da4-48e3-a4d0-92dff5e31025
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-user
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.summary
+    - read:graph:user:atlassian
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:team:atlassian
