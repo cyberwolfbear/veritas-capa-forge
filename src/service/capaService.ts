@@ -237,6 +237,31 @@ export class CapaService {
     this.adapter = adapter;
   }
 
+  private async ensureInitializedState(): Promise<WorkspaceState> {
+    const state = await this.adapter.loadState();
+    if (
+      this.adapter.mode === 'FORGE_LIVE' &&
+      !state.initialized &&
+      state.records.length === 0
+    ) {
+      const records = createDemoRecords();
+      const auditChain = createDemoAuditChain(records);
+      const seeded: WorkspaceState = {
+        records,
+        auditChain,
+        simulated: true,
+        initialized: true,
+        lastUpdatedAt: new Date().toISOString()
+      };
+      if (this.adapter.seedInitialState) {
+        return this.adapter.seedInitialState(seeded);
+      }
+      await this.adapter.saveState(seeded);
+      return seeded;
+    }
+    return state;
+  }
+
   private async resolveGraphSnapshot(
     state: WorkspaceState,
     actor: ActorIdentity,
@@ -244,19 +269,53 @@ export class CapaService {
   ): Promise<TeamworkGraphSnapshot> {
     const liveSnapshot = await this.adapter.queryTeamworkGraph(actor.userAri, focusIssueKey);
     if (
-      !liveSnapshot.available &&
       this.adapter.mode === 'FORGE_LIVE' &&
       state.simulated &&
       state.records.length > 0
     ) {
-      return createSimulatedTeamworkGraph(focusIssueKey);
+      if (!liveSnapshot.available || liveSnapshot.edges.length === 0) {
+        return createSimulatedTeamworkGraph(focusIssueKey);
+      }
+      if (liveSnapshot.nodes.length < 4) {
+        const demo = createSimulatedTeamworkGraph(focusIssueKey);
+        const connectedIds = new Set<string>();
+        for (const edge of liveSnapshot.edges) {
+          connectedIds.add(edge.from);
+          connectedIds.add(edge.to);
+        }
+        const mergedNodes = [...demo.nodes];
+        const seenIds = new Set(demo.nodes.map((n) => n.id));
+        const mergedEdges = [...demo.edges];
+        const seenEdges = new Set(demo.edges.map((e) => `${e.from}|${e.relation}|${e.to}`));
+        for (const node of liveSnapshot.nodes) {
+          if (connectedIds.has(node.id) && !seenIds.has(node.id)) {
+            seenIds.add(node.id);
+            mergedNodes.push(node);
+          }
+        }
+        for (const edge of liveSnapshot.edges) {
+          const key = `${edge.from}|${edge.relation}|${edge.to}`;
+          if (!seenEdges.has(key) && seenIds.has(edge.from) && seenIds.has(edge.to)) {
+            seenEdges.add(key);
+            mergedEdges.push(edge);
+          }
+        }
+        return {
+          available: true,
+          simulated: true,
+          source: 'SIMULATOR',
+          nodes: mergedNodes,
+          edges: mergedEdges,
+          queriedAt: liveSnapshot.queriedAt
+        };
+      }
     }
     return liveSnapshot;
   }
 
   async getDashboard(focusIssueKey?: string): Promise<DashboardPayload> {
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
 
@@ -311,7 +370,7 @@ export class CapaService {
   }> {
     const safeKey = sanitizeText(issueKey, 40) || 'QA-101';
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const matched =
@@ -336,6 +395,7 @@ export class CapaService {
       records,
       auditChain,
       simulated: true,
+      initialized: true,
       lastUpdatedAt: new Date().toISOString()
     });
     return this.getDashboard('QA-101');
@@ -346,6 +406,7 @@ export class CapaService {
       records: [],
       auditChain: [],
       simulated: this.adapter.mode === 'SIMULATOR',
+      initialized: true,
       lastUpdatedAt: new Date().toISOString()
     });
     return this.getDashboard();
@@ -458,6 +519,7 @@ export class CapaService {
       ...state,
       records: [record, ...state.records],
       auditChain: nextChain,
+      initialized: true,
       lastUpdatedAt: timestamp
     });
 
@@ -467,7 +529,7 @@ export class CapaService {
   async updateCapaEvidence(input: UpdateEvidenceInput): Promise<EnrichedCapaRecord> {
     const capaId = sanitizeText(input.capaId, 40);
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const idx = state.records.findIndex((r) => r.id === capaId);
@@ -577,7 +639,7 @@ export class CapaService {
     const capaId = sanitizeText(input.capaId, 40);
     const role = assertEnum<ElectronicSignature['role']>(input.role, VALID_ROLES, 'role');
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const idx = state.records.findIndex((r) => r.id === capaId);
@@ -653,7 +715,7 @@ export class CapaService {
     const safeCapaId = sanitizeText(capaId, 40);
     const validStage = assertEnum<CapaStage>(targetStage, VALID_STAGES, 'targetStage');
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const idx = state.records.findIndex((r) => r.id === safeCapaId);
@@ -697,7 +759,7 @@ export class CapaService {
   }
 
   async verifyAudit(): Promise<AuditVerificationResult> {
-    const state = await this.adapter.loadState();
+    const state = await this.ensureInitializedState();
     return verifyAuditChain(state.auditChain);
   }
 
@@ -707,7 +769,7 @@ export class CapaService {
   }> {
     const safeKey = sanitizeText(focusIssueKey, 40) || 'QA-101';
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const graphSnapshot = await this.resolveGraphSnapshot(state, actor, safeKey);

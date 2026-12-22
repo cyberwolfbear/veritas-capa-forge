@@ -5,6 +5,7 @@ export interface WorkspaceState {
   records: CapaRecord[];
   auditChain: AuditLedgerEntry[];
   simulated: boolean;
+  initialized?: boolean;
   lastUpdatedAt: string;
 }
 
@@ -28,6 +29,7 @@ export interface CapaPlatformAdapter {
   readonly mode: 'FORGE_LIVE' | 'SIMULATOR';
   loadState(): Promise<WorkspaceState>;
   saveState(state: WorkspaceState): Promise<void>;
+  seedInitialState?(state: WorkspaceState): Promise<WorkspaceState>;
   getCurrentActor(): Promise<ActorIdentity>;
   queryTeamworkGraph(userAri: string, focusIssueKey?: string): Promise<TeamworkGraphSnapshot>;
 }
